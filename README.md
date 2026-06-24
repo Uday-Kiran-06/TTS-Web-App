@@ -5,6 +5,8 @@ Vocalize is a high-quality, fully customizable Text-to-Speech (TTS) web applicat
 ## ✨ Features
 
 - **High-Quality Neural Voices:** Access hundreds of natural-sounding voices across various languages and locales.
+- **Voice Avatars:** Visually distinguish between voices with custom character avatars.
+- **Settings Tabs:** Easily navigate and manage configurations using an intuitive tabbed interface.
 - **Two Editor Modes:**
   - **Single Mode:** Generate audio from a single block of text.
   - **Dialogue Mode:** Create multi-character conversations. Assign a unique voice to each character, and the backend will seamlessly stitch the dialogue together into a single audio file!
@@ -52,3 +54,9 @@ The frontend application will be available at `http://localhost:5173` (or the po
 - `/backend/main.py`: The FastAPI server. Handles text-to-speech generation, metadata tracking, and dialogue stitching.
 - `/frontend/src/App.jsx`: The main React application containing the UI, state management, and media player logic.
 - `/frontend/src/index.css`: The styling engine, featuring a comprehensive design system with CSS variables for light/dark theming.
+
+## 🤝 Contributing
+Contributions, issues, and feature requests are welcome!
+
+## 📜 License
+This project is open-source and available under the [MIT License](LICENSE).
