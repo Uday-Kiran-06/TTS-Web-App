@@ -55,8 +55,5 @@ The frontend application will be available at `http://localhost:5173` (or the po
 - `/frontend/src/App.jsx`: The main React application containing the UI, state management, and media player logic.
 - `/frontend/src/index.css`: The styling engine, featuring a comprehensive design system with CSS variables for light/dark theming.
 
-## 🤝 Contributing
-Contributions, issues, and feature requests are welcome!
-
 ## 📜 License
 This project is open-source and available under the [MIT License](LICENSE).
