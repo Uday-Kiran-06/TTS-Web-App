@@ -1,6 +1,86 @@
 import { useState, useEffect, useRef } from 'react';
-import { Volume2, Play, Settings, Type, Download, History, Trash2, Mic, SlidersHorizontal, Settings2, Moon, Sun, Search, ChevronDown, Globe, HeartPulse, Sparkles, BookmarkPlus, Bookmark, MessageSquare, Plus } from 'lucide-react';
+import { Volume2, Play, Settings, Type, Download, History, Trash2, Mic, SlidersHorizontal, Settings2, Moon, Sun, Search, ChevronDown, Globe, HeartPulse, Sparkles, BookmarkPlus, Bookmark, MessageSquare, Plus, Bot, Radio, Wand2, Zap } from 'lucide-react';
 import './index.css';
+
+const CHARACTER_PRESETS = [
+  {
+    id: 'none',
+    name: 'Standard Voice',
+    avatar: '/avatars/standard.png',
+    description: 'Clean, unmodulated natural speech.',
+    speed: 0,
+    pitch: 0,
+    volume: 0,
+    effect: 'none',
+    genderHint: 'any'
+  },
+  {
+    id: 'robo',
+    name: 'Robo-Synth',
+    avatar: '/avatars/robo.png',
+    description: 'Classic metallic robot ring modulation.',
+    speed: 0,
+    pitch: 0,
+    volume: 10,
+    effect: 'robo',
+    genderHint: 'male'
+  },
+  {
+    id: 'cutegirl',
+    name: 'Sweet Anime',
+    avatar: '/avatars/cutegirl.png',
+    description: 'Bubbly, high-pitched cute character.',
+    speed: 12,
+    pitch: 35,
+    volume: 0,
+    effect: 'cutegirl',
+    genderHint: 'female'
+  },
+  {
+    id: 'cowboy',
+    name: 'Saloon Cowboy',
+    avatar: '/avatars/cowboy.png',
+    description: 'Slow-drawl, deep, warm analog presence.',
+    speed: -15,
+    pitch: -15,
+    volume: 12,
+    effect: 'cowboy',
+    genderHint: 'male'
+  },
+  {
+    id: 'giant',
+    name: 'Stone Giant',
+    avatar: '/avatars/giant.png',
+    description: 'Lumbering, deep voice with cavern echo.',
+    speed: -20,
+    pitch: -35,
+    volume: 20,
+    effect: 'giant',
+    genderHint: 'male'
+  },
+  {
+    id: 'astronaut',
+    name: 'Space Ranger',
+    avatar: '/avatars/astronaut.png',
+    description: 'Radio transceived walkie-talkie signal.',
+    speed: 0,
+    pitch: 0,
+    volume: 0,
+    effect: 'astronaut',
+    genderHint: 'any'
+  },
+  {
+    id: 'wizard',
+    name: 'Old Sage',
+    avatar: '/avatars/wizard.png',
+    description: 'Ancient wizard with ethereal resonance.',
+    speed: -15,
+    pitch: -10,
+    volume: 8,
+    effect: 'wizard',
+    genderHint: 'male'
+  }
+];
 
 function App() {
   const [theme, setTheme] = useState('dark');
@@ -32,6 +112,15 @@ function App() {
     const saved = localStorage.getItem('tts_presets');
     return saved ? JSON.parse(saved) : [];
   });
+
+  const [settingsTab, setSettingsTab] = useState('presets'); // 'presets' or 'tuning'
+  const [selectedPreset, setSelectedPreset] = useState('none');
+  const [activeEffect, setActiveEffect] = useState('none');
+
+  const audioRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const sourceNodeRef = useRef(null);
+  const activeOscillatorsRef = useRef([]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -162,7 +251,7 @@ function App() {
         id: Date.now(),
         name: name.trim(),
         voice: selectedVoice,
-        speed,
+        rate,
         pitch,
         volume
       };
@@ -174,15 +263,271 @@ function App() {
 
   const applyPreset = (preset) => {
     setSelectedVoice(preset.voice);
-    setSpeed(preset.speed);
+    setRate(preset.rate !== undefined ? preset.rate : (preset.speed !== undefined ? preset.speed : 0));
     setPitch(preset.pitch);
     setVolume(preset.volume);
+    setSelectedPreset('custom');
+    setActiveEffect('none');
   };
 
   const removePreset = (id) => {
     const newPresets = presets.filter(p => p.id !== id);
     setPresets(newPresets);
     localStorage.setItem('tts_presets', JSON.stringify(newPresets));
+  };
+
+  const getAvatarForVoice = (voiceName) => {
+    if (!voiceName) return '/avatars/standard.png';
+    const nameLower = voiceName.toLowerCase();
+    
+    // Look up in loaded voices
+    const voiceObj = voices.find(v => v.name === voiceName);
+    const isFemale = voiceObj ? voiceObj.gender === 'Female' : nameLower.includes('female') || nameLower.includes('aria') || nameLower.includes('jenny');
+    
+    if (isFemale) {
+      return '/avatars/cutegirl.png';
+    }
+    
+    if (nameLower.includes('guy') || nameLower.includes('christopher')) {
+      return '/avatars/cowboy.png';
+    }
+    if (nameLower.includes('brian') || nameLower.includes('andrew') || nameLower.includes('roger')) {
+      return '/avatars/giant.png';
+    }
+    if (nameLower.includes('ryan') || nameLower.includes('steffan')) {
+      return '/avatars/robo.png';
+    }
+    if (nameLower.includes('alfie')) {
+      return '/avatars/wizard.png';
+    }
+    
+    return '/avatars/standard.png';
+  };
+
+  const setupAudioGraph = (audioElement, effectId) => {
+    try {
+      if (!audioElement) return;
+      
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      const ctx = audioContextRef.current;
+      
+      if (!sourceNodeRef.current) {
+        audioElement.crossOrigin = "anonymous";
+        sourceNodeRef.current = ctx.createMediaElementSource(audioElement);
+      }
+      
+      const source = sourceNodeRef.current;
+      source.disconnect();
+      
+      if (activeOscillatorsRef.current) {
+        activeOscillatorsRef.current.forEach(osc => {
+          try { osc.stop(); } catch(e) {}
+          try { osc.disconnect(); } catch(e) {}
+        });
+        activeOscillatorsRef.current = [];
+      }
+      
+      let lastNode = source;
+      
+      if (effectId === 'robo') {
+        const carrierGain = ctx.createGain();
+        carrierGain.gain.value = 0.55;
+        
+        const modulator = ctx.createOscillator();
+        modulator.type = 'sawtooth';
+        modulator.frequency.value = 55;
+        
+        const modulatorGain = ctx.createGain();
+        modulatorGain.gain.value = 0.55;
+        
+        modulator.connect(modulatorGain);
+        modulatorGain.connect(carrierGain.gain);
+        
+        const combDelay = ctx.createDelay();
+        combDelay.delayTime.value = 0.0035;
+        const combFeedback = ctx.createGain();
+        combFeedback.gain.value = 0.75;
+        
+        combDelay.connect(combFeedback);
+        combFeedback.connect(combDelay);
+        
+        source.connect(carrierGain);
+        source.connect(combDelay);
+        
+        const mixGain = ctx.createGain();
+        mixGain.gain.value = 0.95;
+        
+        carrierGain.connect(mixGain);
+        combDelay.connect(mixGain);
+        
+        lastNode = mixGain;
+        
+        modulator.start();
+        activeOscillatorsRef.current.push(modulator);
+        
+      } else if (effectId === 'cutegirl') {
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 180;
+        
+        const pk = ctx.createBiquadFilter();
+        pk.type = 'peaking';
+        pk.frequency.value = 3200;
+        pk.Q.value = 1.0;
+        pk.gain.value = 4.0;
+        
+        const hs = ctx.createBiquadFilter();
+        hs.type = 'highshelf';
+        hs.frequency.value = 8000;
+        hs.gain.value = 5.0;
+        
+        source.connect(hp);
+        hp.connect(pk);
+        pk.connect(hs);
+        
+        lastNode = hs;
+        
+      } else if (effectId === 'cowboy') {
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowshelf';
+        lp.frequency.value = 220;
+        lp.gain.value = 4.5;
+        
+        const delay = ctx.createDelay();
+        delay.delayTime.value = 0.045;
+        const delayGain = ctx.createGain();
+        delayGain.gain.value = 0.35;
+        
+        source.connect(lp);
+        lp.connect(delay);
+        delay.connect(delayGain);
+        
+        const mix = ctx.createGain();
+        lp.connect(mix);
+        delayGain.connect(mix);
+        
+        lastNode = mix;
+        
+      } else if (effectId === 'giant') {
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowshelf';
+        lp.frequency.value = 120;
+        lp.gain.value = 8.0;
+        
+        const echoDelay = ctx.createDelay();
+        echoDelay.delayTime.value = 0.22;
+        const echoFeedback = ctx.createGain();
+        echoFeedback.gain.value = 0.55;
+        const echoFilter = ctx.createBiquadFilter();
+        echoFilter.type = 'lowpass';
+        echoFilter.frequency.value = 1200;
+        
+        echoDelay.connect(echoFilter);
+        echoFilter.connect(echoFeedback);
+        echoFeedback.connect(echoDelay);
+        
+        source.connect(lp);
+        lp.connect(echoDelay);
+        
+        const mix = ctx.createGain();
+        lp.connect(mix);
+        
+        const echoMix = ctx.createGain();
+        echoMix.gain.value = 0.4;
+        echoFeedback.connect(echoMix);
+        echoMix.connect(mix);
+        
+        lastNode = mix;
+        
+      } else if (effectId === 'astronaut') {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1600;
+        bp.Q.value = 1.8;
+        
+        const waveshaper = ctx.createWaveShaper();
+        const makeDistortionCurve = (amount = 60) => {
+          const k = typeof amount === 'number' ? amount : 50;
+          const n_samples = 44100;
+          const curve = new Float32Array(n_samples);
+          const deg = Math.PI / 180;
+          for (let i = 0; i < n_samples; ++i) {
+            const x = (i * 2) / n_samples - 1;
+            curve[i] = ((3 + k) * x * 20 * deg) / (Math.PI + k * Math.abs(x));
+          }
+          return curve;
+        };
+        waveshaper.curve = makeDistortionCurve(60);
+        waveshaper.oversample = '4x';
+        
+        source.connect(bp);
+        bp.connect(waveshaper);
+        
+        lastNode = waveshaper;
+        
+      } else if (effectId === 'wizard') {
+        const mysticalDelay = ctx.createDelay();
+        mysticalDelay.delayTime.value = 0.35;
+        const mysticalFeedback = ctx.createGain();
+        mysticalFeedback.gain.value = 0.45;
+        const mysticalFilter = ctx.createBiquadFilter();
+        mysticalFilter.type = 'highpass';
+        mysticalFilter.frequency.value = 300;
+        
+        mysticalDelay.connect(mysticalFilter);
+        mysticalFilter.connect(mysticalFeedback);
+        mysticalFeedback.connect(mysticalDelay);
+        
+        const mix = ctx.createGain();
+        source.connect(mix);
+        
+        const echoGain = ctx.createGain();
+        echoGain.gain.value = 0.35;
+        mysticalFeedback.connect(echoGain);
+        echoGain.connect(mix);
+        
+        source.connect(mysticalDelay);
+        
+        lastNode = mix;
+      }
+      
+      lastNode.connect(ctx.destination);
+      
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
+    } catch (err) {
+      console.error("Failed to build Web Audio graph:", err);
+    }
+  };
+
+  const handleAudioPlay = () => {
+    if (audioRef.current) {
+      setupAudioGraph(audioRef.current, activeEffect);
+    }
+  };
+
+  useEffect(() => {
+    if (audioRef.current && !audioRef.current.paused) {
+      setupAudioGraph(audioRef.current, activeEffect);
+    }
+  }, [activeEffect]);
+
+  const handleSelectPreset = (preset) => {
+    setSelectedPreset(preset.id);
+    setActiveEffect(preset.effect);
+    setRate(preset.speed);
+    setPitch(preset.pitch);
+    setVolume(preset.volume);
+    
+    if (preset.genderHint !== 'any') {
+      const matchingVoice = filteredVoices.find(v => v.gender.toLowerCase() === preset.genderHint);
+      if (matchingVoice) {
+        setSelectedVoice(matchingVoice.name);
+      }
+    }
   };
 
   const handleTimeUpdate = (e) => {
@@ -279,23 +624,33 @@ function App() {
             ) : (
               <div className="dialogue-list" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1, overflowY: 'auto' }}>
                 {dialogueBlocks.map((block, idx) => (
-                  <div key={block.id} style={{ display: 'flex', gap: '1rem', background: 'var(--bg-panel)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div key={block.id} style={{ display: 'flex', gap: '1.25rem', background: 'var(--bg-panel)', padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)', alignItems: 'flex-start' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', minWidth: '60px' }}>
+                      <img 
+                        src={getAvatarForVoice(block.voice)} 
+                        alt="Character avatar" 
+                        style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--border-color)', boxShadow: 'var(--shadow-sm)' }} 
+                      />
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                        Block {idx + 1}
+                      </span>
+                    </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
                       <select 
                         value={block.voice} 
                         onChange={(e) => setDialogueBlocks(prev => prev.map(b => b.id === block.id ? { ...b, voice: e.target.value } : b))}
-                        style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-main)' }}>
+                        style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-main)', fontSize: '0.9rem', fontWeight: 500 }}>
                         {filteredVoices.map(v => <option key={v.name} value={v.name}>{v.simpleName}</option>)}
                       </select>
                       <textarea 
-                        style={{ width: '100%', height: '80px', padding: '0.75rem', background: 'transparent', border: 'none', color: 'var(--text-main)', resize: 'none', outline: 'none' }}
+                        style={{ width: '100%', height: '80px', padding: '0.75rem', background: 'var(--bg-main)', borderRadius: '6px', border: '1px solid transparent', color: 'var(--text-main)', resize: 'none', outline: 'none' }}
                         value={block.text}
                         onChange={(e) => setDialogueBlocks(prev => prev.map(b => b.id === block.id ? { ...b, text: e.target.value } : b))}
                         placeholder="Character dialogue..."
                       />
                     </div>
                     {dialogueBlocks.length > 1 && (
-                      <button onClick={() => setDialogueBlocks(prev => prev.filter(b => b.id !== block.id))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.5rem' }}>
+                      <button onClick={() => setDialogueBlocks(prev => prev.filter(b => b.id !== block.id))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.5rem', alignSelf: 'center' }}>
                         <Trash2 size={16} />
                       </button>
                     )}
@@ -316,99 +671,154 @@ function App() {
             <div className="settings-header">
               <h2 className="settings-title"><Settings2 size={20} /> Voice Settings</h2>
             </div>
+
+            <div className="settings-tabs">
+              <button 
+                className={`settings-tab-btn ${settingsTab === 'presets' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('presets')}>
+                <Sparkles size={16} /> Characters
+              </button>
+              <button 
+                className={`settings-tab-btn ${settingsTab === 'tuning' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('tuning')}>
+                <SlidersHorizontal size={16} /> Custom Tuning
+              </button>
+            </div>
             
-            {presets.length > 0 && (
-              <div className="input-group" style={{ marginBottom: '1.5rem', paddingBottom: '1.5rem', borderBottom: '1px solid var(--border-color)' }}>
-                <label><Bookmark size={16} /> Saved Presets</label>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
-                  {presets.map(preset => (
-                    <div key={preset.id} style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
-                      <button onClick={() => applyPreset(preset)} style={{ padding: '0.5rem 0.75rem', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-main)', fontSize: '0.85rem' }}>
-                        {preset.name}
-                      </button>
-                      <button onClick={() => removePreset(preset.id)} style={{ padding: '0.5rem', border: 'none', borderLeft: '1px solid var(--border-color)', background: 'var(--bg-panel)', cursor: 'pointer', color: '#ef4444' }}>
-                        <Trash2 size={14} />
-                      </button>
+            {settingsTab === 'presets' ? (
+              <div className="presets-list" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {CHARACTER_PRESETS.map(preset => {
+                  const isActive = selectedPreset === preset.id;
+                  return (
+                    <div 
+                      key={preset.id} 
+                      className={`preset-card ${isActive ? 'active' : ''}`}
+                      onClick={() => handleSelectPreset(preset)}>
+                      <img src={preset.avatar} alt={preset.name} className="preset-avatar" style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: isActive ? '2px solid var(--primary-color)' : '1px solid var(--border-color)', transition: 'all 0.3s' }} />
+                      <div style={{ flex: 1, textAlign: 'left', marginLeft: '1rem' }}>
+                        <div className="preset-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                          <span>{preset.name}</span>
+                          {isActive && <span className="preset-active-badge" style={{ color: 'var(--primary-color)', fontWeight: 'bold' }}>✓</span>}
+                        </div>
+                        <div className="preset-desc" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>{preset.description}</div>
+                      </div>
                     </div>
-                  ))}
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                {presets.length > 0 && (
+                  <div className="input-group" style={{ marginBottom: '0.5rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-color)' }}>
+                    <label><Bookmark size={16} /> Saved Presets</label>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                      {presets.map(preset => (
+                        <div key={preset.id} style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
+                          <button onClick={() => applyPreset(preset)} style={{ padding: '0.5rem 0.75rem', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-main)', fontSize: '0.85rem' }}>
+                            {preset.name}
+                          </button>
+                          <button onClick={() => removePreset(preset.id)} style={{ padding: '0.5rem', border: 'none', borderLeft: '1px solid var(--border-color)', background: 'var(--bg-panel)', cursor: 'pointer', color: '#ef4444' }}>
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="input-group">
+                  <label><Globe size={16} /> Language / Locale</label>
+                  <div className="select-wrapper">
+                    <select value={selectedLocale} onChange={(e) => { setSelectedLocale(e.target.value); setSelectedPreset('custom'); }}>
+                      {locales.map(l => <option key={l} value={l}>{getLanguageName(l)} ({l})</option>)}
+                    </select>
+                  </div>
                 </div>
+
+                <div className="input-group">
+                  <label><SlidersHorizontal size={16} /> Voice Category</label>
+                  <div className="select-wrapper">
+                    <select value={selectedCategory} onChange={(e) => { setSelectedCategory(e.target.value); setSelectedPreset('custom'); }}>
+                      {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="input-group">
+                  <label><Volume2 size={16} /> Selected Voice</label>
+                  <div className="select-wrapper">
+                    <select value={selectedVoice} onChange={(e) => { setSelectedVoice(e.target.value); setSelectedPreset('custom'); }}>
+                      {filteredVoices.map(v => (
+                        <option key={v.name} value={v.name}>
+                          {v.simpleName} ({v.locale}, {v.gender})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="input-group">
+                  <label><Zap size={16} /> Voice Modulation FX</label>
+                  <div className="select-wrapper">
+                    <select value={activeEffect} onChange={(e) => { setActiveEffect(e.target.value); setSelectedPreset('custom'); }}>
+                      <option value="none">None (Standard)</option>
+                      <option value="robo">Robo-Synth (Metallic Ring Mod)</option>
+                      <option value="cutegirl">Sweet Anime (Bright EQ)</option>
+                      <option value="cowboy">Saloon Cowboy (Warm Slapback)</option>
+                      <option value="giant">Stone Giant (Cavern Echo)</option>
+                      <option value="astronaut">Space Ranger (Walkie-Talkie)</option>
+                      <option value="wizard">Old Sage (Ethereal Reverb)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="slider-group" style={{ marginTop: '0.2rem' }}>
+                  <div className="slider-header">
+                    <label>Speed</label>
+                    <span className="slider-value">{formatPercentage(rate)}</span>
+                  </div>
+                  <input type="range" min="-100" max="100" value={rate} onChange={(e) => { setRate(Number(e.target.value)); setSelectedPreset('custom'); }} />
+                </div>
+
+                <div className="slider-group">
+                  <div className="slider-header">
+                    <label>Pitch</label>
+                    <span className="slider-value">{formatHz(pitch)}</span>
+                  </div>
+                  <input type="range" min="-100" max="100" value={pitch} onChange={(e) => { setPitch(Number(e.target.value)); setSelectedPreset('custom'); }} />
+                </div>
+
+                <div className="slider-group">
+                  <div className="slider-header">
+                    <label>Volume</label>
+                    <span className="slider-value">{formatPercentage(volume)}</span>
+                  </div>
+                  <input type="range" min="-100" max="100" value={volume} onChange={(e) => { setVolume(Number(e.target.value)); setSelectedPreset('custom'); }} />
+                </div>
+
+                <button className="btn-secondary" onClick={handleSavePreset} title="Save Current Settings as Preset" style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px dashed var(--border-color)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+                  <BookmarkPlus size={18} /> Save current settings as preset
+                </button>
               </div>
             )}
 
-            <div className="input-group">
-              <label><Globe size={16} /> Language / Locale</label>
-              <div className="select-wrapper">
-                <select value={selectedLocale} onChange={(e) => setSelectedLocale(e.target.value)}>
-                  {locales.map(l => <option key={l} value={l}>{getLanguageName(l)} ({l})</option>)}
-                </select>
-              </div>
-            </div>
-
-            <div className="input-group">
-              <label><SlidersHorizontal size={16} /> Voice Category</label>
-              <div className="select-wrapper">
-                <select value={selectedCategory} onChange={(e) => setSelectedCategory(e.target.value)}>
-                  {categories.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-            </div>
-
-            <div className="input-group">
-              <label><Volume2 size={16} /> Selected Voice</label>
-              <div className="select-wrapper">
-                <select value={selectedVoice} onChange={(e) => setSelectedVoice(e.target.value)}>
-                  {filteredVoices.map(v => (
-                    <option key={v.name} value={v.name}>
-                      {v.simpleName} ({v.locale}, {v.gender})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="slider-group" style={{ marginTop: '0.5rem' }}>
-              <div className="slider-header">
-                <label>Speed</label>
-                <span className="slider-value">{formatPercentage(rate)}</span>
-              </div>
-              <input type="range" min="-100" max="100" value={rate} onChange={(e) => setRate(e.target.value)} />
-            </div>
-
-            <div className="slider-group">
-              <div className="slider-header">
-                <label>Pitch</label>
-                <span className="slider-value">{formatHz(pitch)}</span>
-              </div>
-              <input type="range" min="-100" max="100" value={pitch} onChange={(e) => setPitch(e.target.value)} />
-            </div>
-
-            <div className="slider-group">
-              <div className="slider-header">
-                <label>Volume</label>
-                <span className="slider-value">{formatPercentage(volume)}</span>
-              </div>
-              <input type="range" min="-100" max="100" value={volume} onChange={(e) => setVolume(e.target.value)} />
-            </div>
-
-            <button className="btn-secondary" onClick={handleSavePreset} title="Save Current Settings as Preset" style={{ width: '100%', marginBottom: '1.5rem', padding: '0.75rem', borderRadius: '8px', border: '1px dashed var(--border-color)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-              <BookmarkPlus size={18} /> Save current settings as preset
-            </button>
-
             {errorMessage && (
-              <div style={{ color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '1rem', borderRadius: '8px', border: '1px solid #ef4444', fontSize: '0.9rem', marginTop: '1rem', wordBreak: 'break-word' }}>
+              <div style={{ color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '1rem', borderRadius: '8px', border: '1px solid #ef4444', fontSize: '0.9rem', marginTop: '1.5rem', wordBreak: 'break-word' }}>
                 <strong>Error:</strong> {errorMessage}
               </div>
             )}
 
-            <button className="btn-generate" onClick={handleGenerate} disabled={loading || (appMode === 'single' ? !text.trim() : dialogueBlocks.every(b => !b.text.trim()))}>
+            <button className="btn-generate" style={{ width: '100%', marginTop: '1.5rem' }} onClick={handleGenerate} disabled={loading || (appMode === 'single' ? !text.trim() : dialogueBlocks.every(b => !b.text.trim()))}>
               {loading ? <div className="spinner" /> : <><Play size={18} fill="currentColor" /> Generate Speech</>}
             </button>
             
             {audioUrl && (
-              <div className="audio-player-wrapper" style={{ marginTop: '1.5rem', display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                <audio controls src={audioUrl} className="audio-player" autoPlay onTimeUpdate={handleTimeUpdate} style={{ flex: 1 }} />
-                <button className="btn-secondary" onClick={() => handleDownload(audioUrl, 'latest-speech.mp3')} title="Download Audio" style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Download size={18} /> Download
+              <div className="audio-player-wrapper" style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '1rem', background: 'var(--bg-input)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', color: 'var(--primary-color)', fontWeight: 600 }}>
+                  <Sparkles size={16} /> Audio Generated Successfully
+                </div>
+                <button className="btn-secondary" onClick={() => handleDownload(audioUrl, 'latest-speech.mp3')} title="Download Audio" style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-panel)', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontWeight: 500 }}>
+                  <Download size={18} /> Download Audio MP3
                 </button>
               </div>
             )}
@@ -451,7 +861,7 @@ function App() {
 
       {audioUrl && (
         <div className="bottom-player" style={{ zIndex: 100, border: '2px solid var(--primary-color)' }}>
-          <audio className="custom-audio" controls src={audioUrl} autoPlay onTimeUpdate={handleTimeUpdate} />
+          <audio ref={audioRef} className="custom-audio" controls src={audioUrl} autoPlay onPlay={handleAudioPlay} onTimeUpdate={handleTimeUpdate} />
           <a href={audioUrl} download="vocalize_output.mp3" className="btn-download">
             <Download size={16} />
             Download
